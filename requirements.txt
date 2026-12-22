@@ -3,3 +3,4 @@ langchain-google-genai   # connects to Gemini chat and embedding models
 python-dotenv            # loads settings from .env
 fastapi                  # creates the API
 uvicorn                  # runs the API
+numpy                   # numerical computing
