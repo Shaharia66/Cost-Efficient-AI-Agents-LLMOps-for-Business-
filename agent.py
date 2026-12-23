@@ -31,8 +31,8 @@ def order_status(order_id: str) -> str:  # looks up an order
 
 tools = [search_docs, order_status]  # all tools the agent can use
 llm = ChatGoogleGenerativeAI(model=os.getenv("MODEL")).bind_tools(tools)  # Gemini model that knows the tools
-SYSTEM = SystemMessage("You are a support agent. Use tools for facts. Answer briefly.")  # short answers save output tokens
-
+POLICY = open("company_policy.txt", encoding="utf-8").read()  # loads the long fixed text once
+SYSTEM = SystemMessage("You are a support agent. Use tools for facts. Answer briefly.\n\n" + POLICY)  # fixed text goes first, so it can be cached
 def call_model(state: MessagesState):  # the model node
     reply = llm.invoke([SYSTEM] + state["messages"])  # sends instructions and conversation
     return {"messages": [reply]}  # adds the reply to the state
@@ -48,10 +48,11 @@ agent = builder.compile()  # creates the runnable agent
 def ask(question: str) -> dict:  # one function for terminal and API
     result = agent.invoke({"messages": [("user", question)]})  # runs the agent
     used = [m.usage_metadata for m in result["messages"] if getattr(m, "usage_metadata", None)]  # usage of every model call
-    inp = sum(u["input_tokens"] for u in used)  # total input tokens
+    inp = sum(u["input_tokens"] for u in used)  # total input tokens, cached ones included
     out = sum(u["output_tokens"] for u in used)  # total output tokens
-    cost = (inp * float(os.getenv("INPUT_PRICE")) + out * float(os.getenv("OUTPUT_PRICE"))) / 1_000_000  # chat cost in USD
-    return {"reply": result["messages"][-1].text, "calls": len(used), "input_tokens": inp, "output_tokens": out, "cost_usd": round(cost, 6)}  # answer with measurements
+    cached = sum((u.get("input_token_details") or {}).get("cache_read", 0) for u in used)  # input tokens served from the cache
+    cost = ((inp - cached) * float(os.getenv("INPUT_PRICE")) + cached * float(os.getenv("CACHED_PRICE")) + out * float(os.getenv("OUTPUT_PRICE"))) / 1_000_000  # cached tokens cost less
+    return {"reply": result["messages"][-1].text, "calls": len(used), "input_tokens": inp, "cached_tokens": cached, "output_tokens": out, "cost_usd": round(cost, 6)}  # answer with measurements
 
 if __name__ == "__main__":  # runs only from the terminal, not on import
     while True:  # keeps asking
